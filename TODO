@@ -1,4 +1,2 @@
-* FIXALL
-- BUG: Clipping ERR1
-- BUG: SHIFTING ERR1
-- BUG: JUMPING OFF
+* FEATURES
+- ADD: Assembler/Disassembler

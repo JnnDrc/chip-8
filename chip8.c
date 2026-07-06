@@ -1,11 +1,10 @@
-// std
 #include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
 #include <stdbool.h>
-// ext
+
 #include <raylib.h>
 
 #define BEEP_WAV_DATA
@@ -104,6 +103,9 @@ void debug_print(chip8_t *c8);
 uint8_t flags = 0;
 Color bg = BLACK;
 Color fg = WHITE;
+bool clipping = true;
+bool i_mem    = false;
+bool vnjump    = false;
 
 int main(int argc, char** argv){
 
@@ -111,6 +113,7 @@ int main(int argc, char** argv){
     SetTraceLogLevel(LOG_DEBUG);
 #endif
     bool debug_run = false;
+    int insts_per_sec = INSTS_PER_SEC;
 
     if(argc < 2){
         LOG(LOG_ERROR,"C8: ROM not provided");
@@ -122,7 +125,7 @@ int main(int argc, char** argv){
         else if(!strcmp(argv[i],"--bg")) bg = GetColor(strtoul(argv[++i],NULL,16));
     }
 
-    FILE* fp = fopen("ch8.conf","r");
+    FILE* fp = fopen(".ch8.conf","r");
     if(fp){
         LOG(LOG_INFO,"C8: Loading custom colors from file");
         char line[128];
@@ -131,8 +134,12 @@ int main(int argc, char** argv){
             char v[32];
             sscanf(line, " %15[^=]=%31s", k, v);
             printf("%s=%s\n",k,v);
-            if(!strcmp(k,"fg"))      fg = GetColor((strtoul(v,NULL,16) << 8) | 0x000000ff);
-            else if(!strcmp(k,"bg")) bg = GetColor((strtoul(v,NULL,16) << 8) | 0x000000ff);
+            if(!strcmp(k,"fg"))          fg = GetColor((strtoul(v,NULL,16) << 8) | 0x000000ff);
+            else if(!strcmp(k,"bg"))     bg = GetColor((strtoul(v,NULL,16) << 8) | 0x000000ff);
+            else if(!strcmp(k,"ips"))    insts_per_sec = strtoul(v,NULL,10);
+            else if(!strcmp(k,"imem"))   i_mem = strcmp(k,"true") ? true : false;
+            else if(!strcmp(k,"noclip")) clipping = strcmp(k,"true") ? true : false;
+            else if(!strcmp(k,"vnjmp"))  vnjump = strcmp(k,"true") ? true : false;
         }
         printf("fg = %hhu %hhu %hhu %hhu\n",fg.r,fg.g,fg.b,fg.a);
         printf("bg = %hhu %hhu %hhu %hhu\n",bg.r,bg.g,bg.b,bg.a);
@@ -147,7 +154,7 @@ int main(int argc, char** argv){
 
     InitWindow(W * SCALE,H * SCALE,"CHIP-8");
     
-    SetTargetFPS(INSTS_PER_SEC);
+    SetTargetFPS(insts_per_sec);
 
     if(FLAG(flags,F_DEBUG)) puts("\033[2J");
 
@@ -200,7 +207,7 @@ int main(int argc, char** argv){
 void debug_print(chip8_t *c8){
         printf("\033[0;0H");
         puts("chip8-debuger ---------------------------------\n");
-        printf("Cycle: %zu, current instruction %hx at %hx\n",c8->cycles,(c8->mem[c8->PC] << 8) | c8->mem[c8->PC+1],c8->PC);
+        printf("Cycle: %zu, current instruction %04hx at %04hx\n",c8->cycles,(c8->mem[c8->PC] << 8) | c8->mem[c8->PC+1],c8->PC);
         printf("Registers: I: %hx SP: %hd DT: %hhu ST: %hhu\n",c8->I,c8->SP,c8->DT,c8->ST);
         printf("V0: %hhu V1: %hhu V2: %hhu V3: %hhu V4: %hhu V5: %hhu V6: %hhu V7: %hhu\n",c8->V[0x0],c8->V[0x1],c8->V[0x2],c8->V[0x3],c8->V[0x4],c8->V[0x5],c8->V[0x6],c8->V[0x7]);
         printf("V8: %hhu V9: %hhu VA: %hhu VB: %hhu VC: %hhu VD: %hhu VE: %hhu VF: %hhu\n",c8->V[0x8],c8->V[0x9],c8->V[0xA],c8->V[0xB],c8->V[0xC],c8->V[0xD],c8->V[0xE],c8->V[0xF]);
@@ -271,7 +278,7 @@ void chip8_exec(chip8_t* c8){
     uint16_t inst = (c8->mem[c8->PC] << 8) | c8->mem[c8->PC+1];
 
     if(!FLAG(flags,F_DEBUG))
-        LOG(LOG_DEBUG,"C8: Instruction %hx at address %hx",inst,c8->PC);
+        LOG(LOG_DEBUG,"C8: Instruction %04hx at address %04hx",inst,c8->PC);
 
     static bool pressed;
     static bool released;
@@ -284,17 +291,19 @@ void chip8_exec(chip8_t* c8){
 #define NNN(i)  ((i & 0x0FFF))
     switch (inst & 0xF000){
         case 0x0:
-                if((inst & 0x00FF) == 0x00E0){
-                    for (int i = 0; i < W*H; i++) {
-                        c8->framebuffer[i] = 0;
-                    }
+            switch(inst & 0x00FF){
+                case 0xE0:
+                    for (int i = 0; i < W*H; i++) c8->framebuffer[i] = 0;
                     c8->PC+=2;
-                }else if((inst & 0x00FF) == 0x00EE){
+                    break;
+                case 0xEE:
                     c8->PC = c8->stack[c8->SP]+2;
                     c8->SP--;
-                }else{
+                    break;
+                default:
                     LOG(LOG_FATAL,"C8: invalid instruction %x at %x",inst,c8->PC);
-                }
+                    break;
+            }
             break;
         case 0x1000:
             c8->PC = NNN(inst);
@@ -312,7 +321,7 @@ void chip8_exec(chip8_t* c8){
             c8->PC+=2;
             break;
         case 0x5000:
-            if(c8->V[X(inst)] == c8->V[(Y(inst)) >> 4]) c8->PC+=2;
+            if(c8->V[X(inst)] == c8->V[(Y(inst))]) c8->PC+=2;
             c8->PC+=2;
             break;
         case 0x6000:
@@ -382,8 +391,8 @@ void chip8_exec(chip8_t* c8){
             c8->PC+=2;
             break;
         case 0xB000:
-            c8->PC = NNN(inst) + c8->V[0];
-            c8->PC+=2;
+            if(vnjump) c8->PC = NNN(inst) + c8->V[X(inst)];
+            else       c8->PC = NNN(inst) + c8->V[0];
             break;
         case 0xC000:
             c8->V[X(inst)] = (rand() % 256) & NN(inst);
@@ -395,14 +404,16 @@ void chip8_exec(chip8_t* c8){
                 int y = vy % H;
                 c8->V[0xF] = 0;
                 
-                for(int sy = 0; sy < n; sy++){
-                    if((y + sy) >= H) break;
+                for(int dy = 0; dy < n; dy++){
+                    if(clipping && ((y + dy) >= H)) break;
+                    int py = y + dy;
+                    int pixel = c8->mem[c8->I+dy];
+                    for(int dx = 0; dx < 8; dx++){
+                        if(pixel & (0x80 >> dx)){
+                            if(clipping && ((x + dx) >= W)) break;
+                            int px = x + dx;
 
-                    for(int sx = 0; sx < 8; sx++){
-                        if((c8->mem[c8->I+sy]) & (0x80 >> sx)){
-                            if((x + sx) >= W) break;
-
-                            int i = x + sx + ((y + sy)*W);
+                            int i = px + (py*W);
                             if(c8->framebuffer[i]) c8->V[0xF] = 1;
                             c8->framebuffer[i] ^= 1;
                         }
@@ -413,18 +424,22 @@ void chip8_exec(chip8_t* c8){
                 break;
             }
         case 0xE000:
-            if((inst & 0x00FF) == 0x009E){
-                if(c8->keypad[c8->V[X(inst)]]){
+            switch(inst & 0x00FF){
+                case 0x9E:
+                    if(c8->keypad[c8->V[X(inst)]]){
+                        c8->PC+=2;
+                    }
                     c8->PC+=2;
-                 }
-                c8->PC+=2;
-            }else if((inst & 0x00FF) == 0x00A1){
-                if(!c8->keypad[c8->V[X(inst)]]){
+                    break;
+                case 0xA1:
+                    if(!c8->keypad[c8->V[X(inst)]]){
+                        c8->PC+=2;
+                    }
                     c8->PC+=2;
-                }
-                c8->PC+=2;
-            }else{
-                LOG(LOG_FATAL,"C8: invalid instruction %x at %x",inst,c8->PC);
+                    break;
+                default:
+                    LOG(LOG_FATAL,"C8: invalid instruction %x at %x",inst,c8->PC);
+                    break;
             }
             break;
         case 0xF000:
@@ -479,18 +494,24 @@ void chip8_exec(chip8_t* c8){
                     c8->mem[c8->I+2] = c8->V[X(inst)] % 10;
                     c8->PC+=2;
                     break;
-                case 0x55:
+                case 0x55:{
+                    uint16_t _I = c8->I;
+                    uint16_t* I = i_mem ? &_I : &c8->I;
                     for (int i = 0; i <= X(inst); i++) {
-                        c8->mem[c8->I++] = c8->V[i];
+                      c8->mem[(*I)++] = c8->V[i];
                     }
                     c8->PC+=2;
                     break;
-                case 0x65:
+                }
+                case 0x65:{
+                    uint16_t _I = c8->I;
+                    uint16_t* I = i_mem ? &_I : &c8->I;
                     for (int i = 0; i <= X(inst); i++) {
-                        c8->V[i] = c8->mem[c8->I++];
+                      c8->V[i] = c8->mem[(*I)++];
                     }
                     c8->PC+=2;
                     break;
+                }
             }
             break;
         default:
@@ -535,6 +556,7 @@ void chip8_keys(chip8_t* c8){
     c8->keypad[0xE] = IsKeyDown(CH8_KEY_E);
     c8->keypad[0xF] = IsKeyDown(CH8_KEY_F);
 }
+
 void chip8_draw(chip8_t* c8){
     BeginDrawing();
 

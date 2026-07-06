@@ -2,3 +2,4 @@
 /*.o
 /ext
 .memlog
+.ch8.conf
