@@ -3,3 +3,4 @@
 /ext
 .memlog
 .ch8.conf
+.clangd

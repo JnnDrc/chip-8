@@ -9,7 +9,7 @@ in terminal
 2. cd chip8-emu
 3. make
 if you dont have make(you should, it's good), use this command:
-    > gcc -o chip8 chip8.c -Wall -Wextra -O3 -I./ext -L./ext -lraylib (if in windows -lwinmm -lopengl32 -lgdi32) (if in linux -lopengl32 -lX11)
+    > gcc -o chip8 chip8.c -Wall -Wextra -O3 -lraylib (if in windows -lwinmm -lopengl32 -lgdi32) (if in linux -lopengl32 -lX11)
 
 ### Raylib
 
